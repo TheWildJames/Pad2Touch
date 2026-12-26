@@ -311,7 +311,7 @@ static void config_load(void) {
     if (cfg.pointer_speed < 50) cfg.pointer_speed = 50;
     if (cfg.tap_ms < 10) cfg.tap_ms = 10;
     if (cfg.long_ms < 100) cfg.long_ms = 100;
-    if (cfg.deadzone_pct < 0) cfg.deadzone_pct = 0;
+    if (cfg.deadzone_pct < 2) cfg.deadzone_pct = 2;   /* reference DeadzoneLimits.MIN */
     if (cfg.deadzone_pct > 50) cfg.deadzone_pct = 50;
     if (cfg.pointer_x < 0) cfg.pointer_x = 0;
     if (cfg.pointer_x >= cfg.screen_x) cfg.pointer_x = cfg.screen_x - 1;
@@ -900,7 +900,7 @@ static void tick(long now, long *next_dt) {
         }
         float mag = sqrtf(rx * rx + ry * ry);
         float dz = (float)cfg.deadzone_pct / 100.0f;
-        if (dz < 0.0f) dz = 0.0f;
+        if (dz < 0.02f) dz = 0.02f;   /* never 0: rest noise would drift the camera forever */
         if (dz > 0.5f) dz = 0.5f;
         if (mag > dz) {
             float ax = (float)cfg.stick_rx, ay = (float)cfg.stick_ry;

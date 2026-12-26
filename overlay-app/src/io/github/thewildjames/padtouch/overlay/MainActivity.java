@@ -204,7 +204,7 @@ public class MainActivity extends Activity {
         addCardTitle(tuneCard, "Joysticks & stick tuning");
         sizeLVal = addSeek(tuneCard, "Left joystick size", 40, 360, true, "stick_l");
         sizeRVal = addSeek(tuneCard, "Right joystick size", 40, 360, true, "stick_r");
-        deadVal = addSeek(tuneCard, "Stick deadzone", 0, 40, false, "deadzone");
+        deadVal = addSeek(tuneCard, "Stick deadzone", 2, 50, false, "deadzone");
         LinearLayout invRow = new LinearLayout(this);
         invRow.setOrientation(LinearLayout.HORIZONTAL);
         invRow.setPadding(0, dp(8), 0, 0);
@@ -337,8 +337,9 @@ public class MainActivity extends Activity {
             deadVal = val;
             sb.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
                 public void onProgressChanged(SeekBar bar, int prog, boolean fromUser) {
-                    val.setText(prog + "%");
-                    if (fromUser) pushKeyValue("deadzone", String.valueOf(prog));
+                    int v = prog + min;
+                    val.setText(v + "%");
+                    if (fromUser) pushKeyValue("deadzone", String.valueOf(v));
                 }
                 public void onStartTrackingTouch(SeekBar bar) {}
                 public void onStopTrackingTouch(SeekBar bar) {}
@@ -806,10 +807,12 @@ public class MainActivity extends Activity {
                 loadingTune = true;
                 sizeL.setProgress(Math.max(0, Math.min(320, frl - 40)));
                 sizeR.setProgress(Math.max(0, Math.min(320, frr - 40)));
-                deadBar.setProgress(Math.max(0, Math.min(40, fdz)));
+                int cdz = Math.max(2, Math.min(50, fdz));
+                deadBar.setMax(48);
+                deadBar.setProgress(cdz - 2);
                 sizeLVal.setText(String.valueOf(frl));
                 sizeRVal.setText(String.valueOf(frr));
-                deadVal.setText(fdz + "%");
+                deadVal.setText(cdz + "%");
                 invX.setChecked((finv & 1) != 0);
                 invY.setChecked((finv & 2) != 0);
                 loadingTune = false;

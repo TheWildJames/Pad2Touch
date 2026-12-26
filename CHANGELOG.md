@@ -1,3 +1,8 @@
+# PadTouch v0.1.7
+
+- Camera swipe deadzone floor raised to 2% (reference DeadzoneLimits.MIN) and slider range changed to 2-50%. At 0% deadzone, resting stick noise (8BitDo 0..255 axes resting near 127/128) kept the look pointer active forever, so the camera never stopped turning after release.
+- App bumped to versionCode 5 / 1.4 (deadzone slider 2-50, reading clamped the same way).
+
 # PadTouch v0.1.6
 
 - Overlay app: right-stick "R" joystick circle is hidden during normal play; it is only shown in Edit Layout and Button Tester (the right stick is now a camera swipe zone, not a virtual joystick). Left movement joystick still shows.
