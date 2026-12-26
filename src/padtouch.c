@@ -350,6 +350,7 @@ static struct { int active, slot, bi, x1, y1, x2, y2, ms; long start; } swipe;
 static int ptr_x, ptr_y;
 static float look_x, look_y;   /* right-stick look drag: canonical float finger pos */
 static long look_last;         /* last look-step time (ms) */
+static float look_prev_rx, look_prev_ry; /* previous raw stick values for recenter detection */
 static int status_dirty = 1;
 static int daemon_running = 1;
 static unsigned int btn_state = 0;   /* currently pressed mapped buttons (bit per B_*) */
@@ -881,10 +882,20 @@ static void tick(long now, long *next_dt) {
             ry = rnorm_y(pad.ry, pad.ry_min, pad.ry_max);
         }
         if (rx != 0 || ry != 0) {
-            float mag = sqrtf(rx * rx + ry * ry);
-            if (mag > 1.0f) { rx /= mag; ry /= mag; }
+            /* Spring-back/recenter is not input: an axis moving back toward
+             * 0 (smaller magnitude than last sample) contributes no drag.
+             * Steady deflection and further push still drag continuously. */
+            float vx = rx, vy = ry;
+            if (slot_down[SLOT_R]) {
+                if (fabsf(rx) < fabsf(look_prev_rx) - 0.0005f) vx = 0.0f;
+                if (fabsf(ry) < fabsf(look_prev_ry) - 0.0005f) vy = 0.0f;
+            }
+            look_prev_rx = rx;
+            look_prev_ry = ry;
+            float mag = sqrtf(vx * vx + vy * vy);
+            if (mag > 1.0f) { vx /= mag; vy /= mag; }
             float cx, cy;
-            dir_to_canon(rx, ry, &cx, &cy);
+            dir_to_canon(vx, vy, &cx, &cy);
             float ax = (float)cfg.stick_rx, ay = (float)cfg.stick_ry;
             float rad = (float)cfg.stick_rr;
             if (!slot_down[SLOT_R]) {
@@ -928,6 +939,7 @@ static void tick(long now, long *next_dt) {
         } else if (slot_down[SLOT_R]) {
             slot_release(SLOT_R); // lift at last point; no reverse drag on return
             look_last = 0;
+            look_prev_rx = look_prev_ry = 0.0f;
         }
     }
 

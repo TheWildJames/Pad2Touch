@@ -1,3 +1,7 @@
+# PadTouch v0.1.4
+
+- Right-stick look drag ignores spring-back toward center: axes whose magnitude decreases from the previous sample send no drag, so recentering (e.g. 10,10 -> 0,0) no longer counts as input. Steady deflection still drags continuously; pushing further still works instantly.
+
 # PadTouch v0.1.3
 
 - Right stick now performs a relative touch-look drag for FPS games (Fortnite): continuous motion while deflected, lift/re-anchor at the boundary radius carrying leftover motion, and lift without dragging back when the stick returns to center.
