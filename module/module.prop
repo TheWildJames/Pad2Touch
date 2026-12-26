@@ -1,7 +1,7 @@
 id=padtouch
 name=PadTouch
-version=v0.1.4
-versionCode=5
+version=v0.1.5
+versionCode=6
 author=TheWildJames
 description=Map a gamepad to touch input through a virtual touchscreen. Pointer mode, per-button taps/holds/swipes, multi-touch buttons, 1-5 touch targets with cycle/step list, on-screen joysticks. Configure in the PadTouch Overlay app; the module Action button starts/stops the daemon and the stopped/running state persists across boots.
 updateJson=https://raw.githubusercontent.com/TheWildJames/Pad2Touch/main/update.json

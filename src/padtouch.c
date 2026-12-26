@@ -8,7 +8,7 @@
  * Config: /data/adb/padtouch/config.conf (simple key=value, SIGHUP reloads)
  * Status: /data/adb/padtouch/status (key=value, updated ~4 Hz while active)
  *
- * Build: aarch64-linux-android29-clang -O2 -o padtouch padtouch.c
+ * Build: aarch64-linux-android29-clang -O2 -o padtouch padtouch.c -lm
  */
 #include <errno.h>
 #include <fcntl.h>
@@ -329,11 +329,12 @@ static void config_load(void) {
  * / swipes, 26 = pointer-mode slot. A joystick touch goes down at the widget
  * centre and drags away by the stick deflection * radius. */
 #define SLOT_L 0
-#define SLOT_R 1
+#define SLOT_R 1        /* right-stick look pointer A */
 #define SLOT_DYN_BASE 2
-#define DYN_SLOTS 24
-#define SLOT_PTR (SLOT_DYN_BASE + DYN_SLOTS)
-#define NSLOT (SLOT_PTR + 1)
+#define DYN_SLOTS 22    /* 2..23 dynamic pool */
+#define SLOT_LOOK_B 24  /* right-stick look pointer B (dual-pointer handoff) */
+#define SLOT_PTR 25
+#define NSLOT 26
 
 static int ufd = -1;
 static int slot_down[NSLOT];
@@ -348,9 +349,12 @@ static int cycle_idx[B_COUNT];        /* per-button ACT_CYCLE position */
 static long now_ms(void);
 static struct { int active, slot, bi, x1, y1, x2, y2, ms; long start; } swipe;
 static int ptr_x, ptr_y;
-static float look_x, look_y;   /* right-stick look drag: canonical float finger pos */
-static long look_last;         /* last look-step time (ms) */
-static float look_prev_rx, look_prev_ry; /* previous raw stick values for recenter detection */
+/* Right-stick camera swipe (android-open-mapper CameraMode.SWIPE model). */
+static int look_active = 0;
+static int look_slot = SLOT_R;
+static float look_x, look_y;       /* canonical float finger position */
+static float look_sdx, look_sdy;   /* EMA-smoothed per-step delta */
+static long look_last;             /* last look step time (ms) */
 static int status_dirty = 1;
 static int daemon_running = 1;
 static unsigned int btn_state = 0;   /* currently pressed mapped buttons (bit per B_*) */
@@ -477,6 +481,10 @@ static void release_everything(void) {
     swipe.active = 0;
     hold_btn = -1;
     release_at = 0;
+    look_active = 0;
+    look_slot = SLOT_R;
+    look_sdx = look_sdy = 0.0f;
+    look_last = 0;
 }
 
 static int uinput_create(void) {
@@ -680,6 +688,12 @@ static float norm_axis(int v, int mn, int mx) {
 }
 
 /* right-stick normalised value with optional per-axis inversion (stick_r_inv) */
+/* raw normalised axis (-1..1) without deadzone; camera swipe uses radial deadzone */
+static float raw_axis(int v, int mn, int mx) {
+    int c = (mn + mx) / 2;
+    if (v == c) return 0.0f;
+    return v > c ? (float)(v - c) / (float)(mx - c) : (float)(v - c) / (float)(c - mn);
+}
 static float rnorm_x(int v, int mn, int mx) {
     float x = norm_axis(v, mn, mx);
     return (cfg.stick_r_inv & 1) ? -x : x;
@@ -871,76 +885,95 @@ static void tick(long now, long *next_dt) {
             if (*next_dt < 0 || wait < *next_dt) *next_dt = wait;
         }
     }
-    /* Right-stick look drag (touch-look games like Fortnite): relative drag
-     * with continuous motion while deflected. On reaching the widget radius,
-     * lift and re-anchor at the centre carrying the remaining delta. Returning
-     * the stick to centre lifts at the last point and never drags back. */
+    /* Right-stick camera swipe (android-open-mapper CameraMode.SWIPE model):
+     * one continuously moving finger per frame with radial deadzone, response
+     * curve and EMA smoothing; dual-pointer interlaced handoff before the
+     * boundary (new pointer down at anchor, then old pointer up at edge).
+     * Neutral stick lifts without any recenter drag. */
     if (pad.fd >= 0 && cfg.enabled && !tester_active && cfg.stick_rr > 0) {
         float rx = 0, ry = 0;
         if (pad.has_r) {
-            rx = rnorm_x(pad.rx, pad.rx_min, pad.rx_max);
-            ry = rnorm_y(pad.ry, pad.ry_min, pad.ry_max);
+            rx = raw_axis(pad.rx, pad.rx_min, pad.rx_max);
+            ry = raw_axis(pad.ry, pad.ry_min, pad.ry_max);
+            if (cfg.stick_r_inv & 1) rx = -rx;
+            if (cfg.stick_r_inv & 2) ry = -ry;
         }
-        if (rx != 0 || ry != 0) {
-            /* Spring-back/recenter is not input: an axis moving back toward
-             * 0 (smaller magnitude than last sample) contributes no drag.
-             * Steady deflection and further push still drag continuously. */
-            float vx = rx, vy = ry;
-            if (slot_down[SLOT_R]) {
-                if (fabsf(rx) < fabsf(look_prev_rx) - 0.0005f) vx = 0.0f;
-                if (fabsf(ry) < fabsf(look_prev_ry) - 0.0005f) vy = 0.0f;
-            }
-            look_prev_rx = rx;
-            look_prev_ry = ry;
-            float mag = sqrtf(vx * vx + vy * vy);
-            if (mag > 1.0f) { vx /= mag; vy /= mag; }
-            float cx, cy;
-            dir_to_canon(vx, vy, &cx, &cy);
+        float mag = sqrtf(rx * rx + ry * ry);
+        float dz = (float)cfg.deadzone_pct / 100.0f;
+        if (dz < 0.0f) dz = 0.0f;
+        if (dz > 0.5f) dz = 0.5f;
+        if (mag > dz) {
             float ax = (float)cfg.stick_rx, ay = (float)cfg.stick_ry;
             float rad = (float)cfg.stick_rr;
-            if (!slot_down[SLOT_R]) {
+            if (!look_active) {
+                look_active = 1;
+                look_slot = SLOT_R;
                 look_x = ax; look_y = ay;
-                slot_press(SLOT_R, (int)look_x, (int)look_y);
+                look_sdx = look_sdy = 0.0f;
+                slot_press(look_slot, (int)ax, (int)ay);
                 look_last = now;
-                *next_dt = 8;
             }
             long dt = now - look_last;
             if (dt < 1) dt = 1;
             if (dt > 32) dt = 32;
             look_last = now;
-            float speed = cfg.pointer_speed > 0 ? (float)cfg.pointer_speed : 1400.0f;
-            float mx = cx * speed * (float)dt / 1000.0f;
-            float my = cy * speed * (float)dt / 1000.0f;
-            float px = look_x - ax, py = look_y - ay;
-            float cur = sqrtf(px * px + py * py);
-            float step = sqrtf(mx * mx + my * my);
-            float room = rad - cur;
-            if (step > 0.0f && step > room) {
-                if (room > 0.5f) {
-                    float f = room / step;
-                    float ex = look_x + mx * f, ey = look_y + my * f;
-                    look_x = ex; look_y = ey;
-                    slot_move(SLOT_R, (int)lroundf(look_x), (int)lroundf(look_y));
-                    mx -= mx * f; my -= my * f;
-                }
-                slot_release(SLOT_R);
-                look_x = ax; look_y = ay;
-                slot_press(SLOT_R, (int)look_x, (int)look_y);
-                float left = sqrtf(mx * mx + my * my);
-                if (left > rad && left > 0.0f) { mx *= rad / left; my *= rad / left; }
-                look_x = ax + mx; look_y = ay + my;
-                if (mx != 0.0f || my != 0.0f)
-                    slot_move(SLOT_R, (int)lroundf(look_x), (int)lroundf(look_y));
+
+            float outer = 0.95f;
+            if (outer < dz + 0.05f) outer = dz + 0.05f;
+            if (outer > 1.0f) outer = 1.0f;
+            float norm = (mag - dz) / (outer - dz);
+            if (norm < 0.0f) norm = 0.0f;
+            if (norm > 1.0f) norm = 1.0f;
+            float dirx = rx / mag, diry = ry / mag;
+
+            /* DYNAMIC_BOOST curve: gentle around centre, horizontal turbo flick */
+            const float threshold = 0.80f, flick_boost = 2.5f;
+            float curve_x, curve_y;
+            if (norm <= threshold) {
+                float scale = norm / threshold;
+                float base = (0.25f * scale + 0.75f * powf(scale, 2.2f)) * 0.85f;
+                curve_x = base; curve_y = base;
             } else {
-                look_x += mx; look_y += my;
-                slot_move(SLOT_R, (int)lroundf(look_x), (int)lroundf(look_y));
+                float turbo = (norm - threshold) / (1.0f - threshold);
+                curve_x = 0.85f + turbo * (flick_boost - 0.85f);
+                curve_y = 0.85f + turbo * 0.15f;
+            }
+            float speed = cfg.pointer_speed > 0 ? (float)cfg.pointer_speed : 1400.0f;
+            float cx, cy;
+            dir_to_canon(dirx * curve_x, diry * curve_y, &cx, &cy);
+            float target_dx = cx * speed * (float)dt / 1000.0f;
+            float target_dy = cy * speed * (float)dt / 1000.0f;
+
+            /* EMA smoothing (1 - 0.2) */
+            look_sdx = 0.8f * target_dx + 0.2f * look_sdx;
+            look_sdy = 0.8f * target_dy + 0.2f * look_sdy;
+            float nx = look_x + look_sdx, ny = look_y + look_sdy;
+            float hx = nx - ax, hy = ny - ay;
+            float handoff_r = rad * 0.85f;
+            if (handoff_r < 1.0f) handoff_r = 1.0f;
+            if (hx * hx + hy * hy >= handoff_r * handoff_r) {
+                /* Interlaced handoff: DOWN new pointer at anchor FIRST, then UP old */
+                int new_slot = (look_slot == SLOT_R) ? SLOT_LOOK_B : SLOT_R;
+                slot_press(new_slot, (int)ax, (int)ay);
+                slot_release(look_slot);
+                look_slot = new_slot;
+                look_x = ax; look_y = ay;
+            } else {
+                look_x = nx; look_y = ny;
+                slot_move(look_slot, (int)lroundf(look_x), (int)lroundf(look_y));
             }
             *next_dt = 8;
-        } else if (slot_down[SLOT_R]) {
-            slot_release(SLOT_R); // lift at last point; no reverse drag on return
+        } else if (look_active) {
+            slot_release(look_slot);
+            look_active = 0;
+            look_sdx = look_sdy = 0.0f;
             look_last = 0;
-            look_prev_rx = look_prev_ry = 0.0f;
         }
+    } else if (look_active) {
+        slot_release(look_slot);
+        look_active = 0;
+        look_sdx = look_sdy = 0.0f;
+        look_last = 0;
     }
 
     /* pointer-mode motion: only sticks that are NOT mapped to a joystick widget */

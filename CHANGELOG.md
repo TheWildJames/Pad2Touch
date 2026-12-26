@@ -1,3 +1,10 @@
+# PadTouch v0.1.5
+
+- Right stick replaced with the android-open-mapper CameraMode.SWIPE model: one continuously moving look pointer, radial deadzone (config deadzone) / outer 0.95 deadzone, DYNAMIC_BOOST response curve (0.25x linear + 0.75x curved, horizontal flick turbo 2.5x), EMA smoothing, and continuous per-frame motion while deflected.
+- At 85% of the look radius: dual-pointer interlaced handoff — new pointer presses at the anchor before the old pointer lifts at the edge (alternating slots), no lift-then-down gap and no reverse drag.
+- Neutral stick lifts at the last point with no recenter swipe; removed the nonstandard v0.1.4 ignore-decreasing-axes filter.
+- Left stick remains the absolute on-screen movement joystick.
+
 # PadTouch v0.1.4
 
 - Right-stick look drag ignores spring-back toward center: axes whose magnitude decreases from the previous sample send no drag, so recentering (e.g. 10,10 -> 0,0) no longer counts as input. Steady deflection still drags continuously; pushing further still works instantly.
