@@ -83,6 +83,8 @@ struct config {
     int stick_r_inv;             /* bit0 invert right X, bit1 invert right Y */
     int look_sens_x, look_sens_y; /* look sensitivity percent (100 = 1.0x) */
     int look_curve_pct;           /* look response curve exponent *100 (140 = 1.40) */
+    int look_box_x1, look_box_y1, look_box_x2, look_box_y2; /* canonical drag box */
+    int has_look_box;             /* look_box= present and valid */
     int tx[6], ty[6], thas[6];   /* extra touch targets 1..5 (markers= t1:.. or legacy bind_t1=tap:x,y) */
     int nmk[B_COUNT];            /* marker instances per button (markers=key:x:y:size;...) */
     int mkx[B_COUNT][MAX_PER_BTN], mky[B_COUNT][MAX_PER_BTN];
@@ -209,6 +211,10 @@ static void config_load(void) {
         else if (!strcmp(k, "look_sens_x")) cfg.look_sens_x = atoi(v);
         else if (!strcmp(k, "look_sens_y")) cfg.look_sens_y = atoi(v);
         else if (!strcmp(k, "look_curve")) cfg.look_curve_pct = atoi(v);
+        else if (!strcmp(k, "look_box")) {
+            if (sscanf(v, "%d,%d,%d,%d", &cfg.look_box_x1, &cfg.look_box_y1,
+                       &cfg.look_box_x2, &cfg.look_box_y2) == 4) cfg.has_look_box = 1;
+        }
         else if (!strcmp(k, "markers")) {
             cfg.has_markers_line = 1;
             char buf[1024];
@@ -335,6 +341,16 @@ static void config_load(void) {
     if (cfg.look_sens_y > 300) cfg.look_sens_y = 300;
     if (cfg.look_curve_pct < 100) cfg.look_curve_pct = 100;
     if (cfg.look_curve_pct > 200) cfg.look_curve_pct = 200;
+    if (cfg.has_look_box) {
+        if (cfg.look_box_x1 > cfg.look_box_x2) { int t = cfg.look_box_x1; cfg.look_box_x1 = cfg.look_box_x2; cfg.look_box_x2 = t; }
+        if (cfg.look_box_y1 > cfg.look_box_y2) { int t = cfg.look_box_y1; cfg.look_box_y1 = cfg.look_box_y2; cfg.look_box_y2 = t; }
+        if (cfg.look_box_x1 < 0) cfg.look_box_x1 = 0;
+        if (cfg.look_box_y1 < 0) cfg.look_box_y1 = 0;
+        if (cfg.look_box_x2 > cfg.screen_x - 1) cfg.look_box_x2 = cfg.screen_x - 1;
+        if (cfg.look_box_y2 > cfg.screen_y - 1) cfg.look_box_y2 = cfg.screen_y - 1;
+        if (cfg.look_box_x2 - cfg.look_box_x1 < 240 || cfg.look_box_y2 - cfg.look_box_y1 < 240)
+            cfg.has_look_box = 0;
+    }
 }
 
 /* ---- virtual touchscreen -------------------------------------------------
@@ -398,13 +414,43 @@ static void logical_to_canon(float lx, float ly, float *cx, float *cy) {
         default: *cx = lx; *cy = ly;
     }
 }
+/* Canonical (portrait raw) -> current logical display coords (inverse of logical_to_canon). */
+static void canon_to_logical(float cx, float cy, float *lx, float *ly) {
+    switch (disp_rot) {
+        case 1: *lx = cy; *ly = (float)cfg.screen_x - cx; break;
+        case 2: *lx = (float)cfg.screen_x - cx; *ly = (float)cfg.screen_y - cy; break;
+        case 3: *lx = (float)cfg.screen_y - cy; *ly = cx; break;
+        default: *lx = cx; *ly = cy; break;
+    }
+}
 /* Camera swipe rect in logical display coordinates:
- * outer rect = free movement bounds (reference CameraMode.SWIPE rect 0.50-0.98 x 0.15-0.90);
- * start rect = inner safe rect after 15% border margin (new touches always down here). */
+ * outer rect = draggable user look_box converted to logical bounds, or
+ * reference CameraMode.SWIPE rect 0.50-0.98 x 0.15-0.90 when absent;
+ * start rect = inner safe rect after 15% border margin (new touches down here). */
 static void camera_outer_logical(float *x1, float *y1, float *x2, float *y2) {
     int odd = disp_rot & 1;
     float w = (float)(odd ? cfg.screen_y : cfg.screen_x);
     float h = (float)(odd ? cfg.screen_x : cfg.screen_y);
+    if (cfg.has_look_box) {
+        float xs[4], ys[4];
+        canon_to_logical((float)cfg.look_box_x1, (float)cfg.look_box_y1, &xs[0], &ys[0]);
+        canon_to_logical((float)cfg.look_box_x2, (float)cfg.look_box_y1, &xs[1], &ys[1]);
+        canon_to_logical((float)cfg.look_box_x1, (float)cfg.look_box_y2, &xs[2], &ys[2]);
+        canon_to_logical((float)cfg.look_box_x2, (float)cfg.look_box_y2, &xs[3], &ys[3]);
+        *x1 = *x2 = xs[0]; *y1 = *y2 = ys[0];
+        for (int i = 1; i < 4; i++) {
+            if (xs[i] < *x1) *x1 = xs[i];
+            if (xs[i] > *x2) *x2 = xs[i];
+            if (ys[i] < *y1) *y1 = ys[i];
+            if (ys[i] > *y2) *y2 = ys[i];
+        }
+        if (*x1 < 0) *x1 = 0;
+        if (*y1 < 0) *y1 = 0;
+        if (*x2 > w - 1) *x2 = w - 1;
+        if (*y2 > h - 1) *y2 = h - 1;
+        if (*x2 - *x1 >= 100.0f && *y2 - *y1 >= 100.0f) return;
+        /* invalid after clamping: fall through to default */
+    }
     *x1 = 0.50f * w; *x2 = 0.98f * w;
     *y1 = 0.15f * h; *y2 = 0.90f * h;
 }
@@ -994,7 +1040,7 @@ static void tick(long now, long *next_dt) {
      * isotropic power response curve, independent X/Y sensitivity, conditional
      * velocity smoothing, sub-pixel touch coords, smart-lead recenter with
      * immediate new touch + step (no lift gap). Neutral stick lifts cleanly. */
-    if (pad.fd >= 0 && cfg.enabled && !tester_active && cfg.stick_rr > 0) {
+    if (pad.fd >= 0 && cfg.enabled && !tester_active && (cfg.has_look_box || cfg.stick_rr > 0)) {
         float rx = 0, ry = 0;
         if (pad.has_r) {
             rx = raw_axis(pad.rx, pad.rx_min, pad.rx_max);

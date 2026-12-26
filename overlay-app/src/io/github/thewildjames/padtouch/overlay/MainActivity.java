@@ -73,8 +73,8 @@ public class MainActivity extends Activity {
     private Button testBtn;
     private static final String[] BTN_NAMES = {"A", "B", "X", "Y", "L1", "R1", "L2", "R2", "Select", "Start", "L3", "R3",
             "D-Up", "D-Down", "D-Left", "D-Right"};
-    private SeekBar sizeL, sizeR, deadBar, sensXBar, sensYBar, curveBar;
-    private TextView sizeLVal, sizeRVal, deadVal, sensXVal, sensYVal, curveVal;
+    private SeekBar sizeL, deadBar, sensXBar, sensYBar, curveBar;
+    private TextView sizeLVal, deadVal, sensXVal, sensYVal, curveVal;
     private CheckBox invX, invY;
 
     // ------------------------------------------------------------------ UI
@@ -203,7 +203,6 @@ public class MainActivity extends Activity {
         LinearLayout tuneCard = card(root);
         addCardTitle(tuneCard, "Joysticks & stick tuning");
         sizeLVal = addSeek(tuneCard, "Left joystick size", 40, 360, true, "stick_l");
-        sizeRVal = addSeek(tuneCard, "Right joystick size", 40, 360, true, "stick_r");
         deadVal = addSeek(tuneCard, "Stick deadzone", 2, 50, false, "deadzone");
         sensXVal = addTuneSeek(tuneCard, "Look sensitivity X", 25, 300, "look_sens_x", false);
         sensYVal = addTuneSeek(tuneCard, "Look sensitivity Y", 25, 300, "look_sens_y", false);
@@ -325,8 +324,7 @@ public class MainActivity extends Activity {
         sb.setPadding(0, dp(4), 0, dp(4));
         card.addView(sb);
         if (stockSize) {
-            if (cfgKey.equals("stick_l")) { sizeL = sb; sizeLVal = val; }
-            else { sizeR = sb; sizeRVal = val; }
+            sizeL = sb; sizeLVal = val;
             sb.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
                 public void onProgressChanged(SeekBar bar, int prog, boolean fromUser) {
                     val.setText(String.valueOf(prog + min));
@@ -823,7 +821,7 @@ public class MainActivity extends Activity {
     private void loadTuning() {
         new Thread(() -> {
             String txt = su("cat " + CFG + " 2>/dev/null");
-            int rl = 173, rr = 173, dz = 15, inv = 0, sx = 100, sy = 100, lc = 140;
+            int rl = 173, dz = 15, inv = 0, sx = 100, sy = 100, lc = 140;
             for (String line : txt.split("\n")) {
                 String[] kv = line.split("=", 2);
                 if (kv.length != 2) continue;
@@ -831,9 +829,6 @@ public class MainActivity extends Activity {
                 if (k.equals("stick_l")) {
                     String[] pr = v.split(",");
                     if (pr.length == 3) try { rl = Integer.parseInt(pr[2].trim()); } catch (Exception ignored) {}
-                } else if (k.equals("stick_r")) {
-                    String[] pr = v.split(",");
-                    if (pr.length == 3) try { rr = Integer.parseInt(pr[2].trim()); } catch (Exception ignored) {}
                 } else if (k.equals("deadzone")) {
                     try { dz = Integer.parseInt(v); } catch (Exception ignored) {}
                 } else if (k.equals("stick_r_inv")) {
@@ -846,17 +841,15 @@ public class MainActivity extends Activity {
                     try { lc = Integer.parseInt(v); } catch (Exception ignored) {}
                 }
             }
-            final int frl = rl, frr = rr, fdz = dz, finv = inv;
+            final int frl = rl, fdz = dz, finv = inv;
             final int fsx = sx, fsy = sy, flc = lc;
             runOnUiThread(() -> {
                 loadingTune = true;
                 sizeL.setProgress(Math.max(0, Math.min(320, frl - 40)));
-                sizeR.setProgress(Math.max(0, Math.min(320, frr - 40)));
                 int cdz = Math.max(2, Math.min(50, fdz));
                 deadBar.setMax(48);
                 deadBar.setProgress(cdz - 2);
                 sizeLVal.setText(String.valueOf(frl));
-                sizeRVal.setText(String.valueOf(frr));
                 deadVal.setText(cdz + "%");
                 int csx = Math.max(25, Math.min(300, fsx));
                 int csy = Math.max(25, Math.min(300, fsy));

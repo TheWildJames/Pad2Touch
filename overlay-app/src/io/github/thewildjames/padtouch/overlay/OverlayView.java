@@ -76,7 +76,13 @@ public class OverlayView extends View {
     private final List<Marker> markers = new ArrayList<>();
     private final java.util.Set<String> disabled = new java.util.HashSet<>();
     private final Joy joyL = new Joy();
-    private final Joy joyR = new Joy();
+    /* Draggable look-drag box in canonical coords (replaces right joystick). */
+    private final float LOOK_MIN = 240f;
+    private float lookX1, lookY1, lookX2, lookY2;
+    private boolean lookPlaced = false;
+    private boolean lookDefault = true;
+    private int dragLook = 0;          // 0 none, 1 move, 2..5 corner (0..3)
+    private float lookDragOffX, lookDragOffY;
     private String configText = "";
     private long configStamp = -1;
     private boolean editMode = false;
@@ -126,7 +132,6 @@ public class OverlayView extends View {
         width = ctx.getResources().getDisplayMetrics().widthPixels;
         height = ctx.getResources().getDisplayMetrics().heightPixels;
         joyL.key = "stick_l"; joyL.label = "L";
-        joyR.key = "stick_r"; joyR.label = "R";
 
         fillPaint.setStyle(Paint.Style.FILL);
         strokePaint.setStyle(Paint.Style.STROKE);
@@ -147,6 +152,7 @@ public class OverlayView extends View {
         dragJoy = null;
         barDown = false;
         if (!edit) { addMode = false; removeMode = false; editSelectMode = false; editMarker = -1; }
+        dragLook = 0;
         invalidate();
     }
 
@@ -219,6 +225,7 @@ public class OverlayView extends View {
         if (r != rotSent) {
             rot = r;
             rotSent = r;
+            if (lookDefault) lookPlaced = false;
             sendRotation(r);
             if (collapsed && getContext() instanceof OverlayService)
                 ((OverlayService) getContext()).setCollapsed(true);
@@ -244,7 +251,7 @@ public class OverlayView extends View {
 
     private long lastCfgCheck = 0;
     private void maybeReloadConfig() {
-        if (dragMarker >= 0 || dragJoy != null || barDown) return;
+        if (dragMarker >= 0 || dragJoy != null || dragLook != 0 || barDown) return;
         long now = System.currentTimeMillis();
         if (now - lastCfgCheck < 500) return;
         lastCfgCheck = now;
@@ -272,7 +279,25 @@ public class OverlayView extends View {
         if (canonH < 200) canonH = 2400;
         disabled.clear(); // legacy hide/disable feature removed; never mask buttons
         parseJoy(joyL, raw.get("stick_l"));
-        parseJoy(joyR, raw.get("stick_r"));
+        lookPlaced = false;
+        lookDefault = true;
+        String lb = raw.get("look_box");
+        if (lb != null) {
+            String[] q = lb.split(",");
+            if (q.length == 4) {
+                float ax = parseFloat(q[0], 0), ay = parseFloat(q[1], 0);
+                float bx = parseFloat(q[2], 0), by = parseFloat(q[3], 0);
+                if (ax > bx) { float t = ax; ax = bx; bx = t; }
+                if (ay > by) { float t = ay; ay = by; by = t; }
+                ax = clamp(ax, 0, canonW - 1); bx = clamp(bx, 0, canonW - 1);
+                ay = clamp(ay, 0, canonH - 1); by = clamp(by, 0, canonH - 1);
+                if (bx - ax >= LOOK_MIN && by - ay >= LOOK_MIN) {
+                    lookX1 = ax; lookY1 = ay; lookX2 = bx; lookY2 = by;
+                    lookPlaced = true;
+                    lookDefault = false;
+                }
+            }
+        }
         if (rebuild) rebuildMarkers();
     }
 
@@ -446,10 +471,8 @@ public class OverlayView extends View {
         }
         boolean showAll = editMode || testMode;
         drawJoyWidget(c, joyL, editMode ? 0 : lstickX, editMode ? 0 : lstickY, showAll);
-        // Right stick is a relative camera swipe now (not a virtual joystick), so the R
-        // widget is only shown while editing/testing to position the look anchor/radius.
-        if (editMode || testMode)
-            drawJoyWidget(c, joyR, editMode ? 0 : rstickX, editMode ? 0 : rstickY, showAll);
+        // Right stick is a drag box now: drawn only while editing/testing.
+        if (editMode || testMode) drawLookBox(c);
 
         for (int i = 0; i < markers.size(); i++) {
             Marker m = markers.get(i);
@@ -470,6 +493,83 @@ public class OverlayView extends View {
             if (editSelectMode) drawHint(c, "Tap a button marker to edit it");
             if (editMarker >= 0) drawSubPanel(c);
         }
+    }
+
+    private void ensureLookBox() {
+        if (lookPlaced) return;
+        // Default matches daemon CameraMode.SWIPE rect 0.50-0.98 x 0.15-0.90 in current orientation.
+        float lw = (rot % 2 == 1) ? canonH : canonW;
+        float lh = (rot % 2 == 1) ? canonW : canonH;
+        float[] pts = {0.50f * lw, 0.15f * lh, 0.98f * lw, 0.15f * lh,
+                0.50f * lw, 0.90f * lh, 0.98f * lw, 0.90f * lh};
+        float ax = Float.MAX_VALUE, ay = Float.MAX_VALUE, bx = -Float.MAX_VALUE, by = -Float.MAX_VALUE;
+        for (int i = 0; i < 4; i++) {
+            float[] cc = inv(pts[i * 2], pts[i * 2 + 1]);
+            ax = Math.min(ax, cc[0]); bx = Math.max(bx, cc[0]);
+            ay = Math.min(ay, cc[1]); by = Math.max(by, cc[1]);
+        }
+        lookX1 = clamp(ax, 0, canonW - 1); lookX2 = clamp(bx, 0, canonW - 1);
+        lookY1 = clamp(ay, 0, canonH - 1); lookY2 = clamp(by, 0, canonH - 1);
+        if (lookX2 - lookX1 < LOOK_MIN) lookX2 = Math.min(canonW - 1, lookX1 + LOOK_MIN);
+        if (lookY2 - lookY1 < LOOK_MIN) lookY2 = Math.min(canonH - 1, lookY1 + LOOK_MIN);
+        lookPlaced = true;
+    }
+
+    private float[] lookCornerCanon(int k) {
+        switch (k) {
+            case 0: return new float[]{lookX1, lookY1};
+            case 1: return new float[]{lookX2, lookY1};
+            case 2: return new float[]{lookX2, lookY2};
+            default: return new float[]{lookX1, lookY2};
+        }
+    }
+
+    private int lookCornerHit(float x, float y) {
+        ensureLookBox();
+        float bestD = dp(32);
+        int best = -1;
+        for (int k = 0; k < 4; k++) {
+            float[] p = lookCornerCanon(k);
+            float d = dist(x, y, p[0], p[1]);
+            if (d <= bestD) { bestD = d; best = k; }
+        }
+        return best;
+    }
+
+    private void drawLookBox(Canvas c) {
+        ensureLookBox();
+        float[] q = new float[8];
+        for (int k = 0; k < 4; k++) {
+            float[] p = lookCornerCanon(k);
+            float[] v = vp(p[0], p[1]);
+            q[k * 2] = v[0]; q[k * 2 + 1] = v[1];
+        }
+        float l = Math.min(Math.min(q[0], q[2]), Math.min(q[4], q[6]));
+        float t = Math.min(Math.min(q[1], q[3]), Math.min(q[5], q[7]));
+        float r = Math.max(Math.max(q[0], q[2]), Math.max(q[4], q[6]));
+        float b = Math.max(Math.max(q[1], q[3]), Math.max(q[5], q[7]));
+        fillPaint.setColor(0x3320C997);
+        c.drawRoundRect(l, t, r, b, dp(10), dp(10), fillPaint);
+        strokePaint.setColor(0xFF20C997);
+        strokePaint.setAlpha(255);
+        strokePaint.setStrokeWidth(dp(3));
+        c.drawRoundRect(l, t, r, b, dp(10), dp(10), strokePaint);
+        strokePaint.setStrokeWidth(dp(2));
+        for (int k = 0; k < 4; k++) {
+            fillPaint.setColor(0xFF20C997);
+            c.drawCircle(q[k * 2], q[k * 2 + 1], dp(11), fillPaint);
+            strokePaint.setColor(0xFFFFFFFF);
+            c.drawCircle(q[k * 2], q[k * 2 + 1], dp(11), strokePaint);
+            strokePaint.setColor(0xFF20C997);
+        }
+        textPaint.setColor(0xFFFFFFFF);
+        textPaint.setAlpha(255);
+        textPaint.setTextSize(dp(13));
+        c.drawText("LOOK DRAG", (l + r) / 2f, t - dp(10), textPaint);
+        textPaint.setColor(Color.WHITE);
+        textPaint.setTextSize(dp(12));
+        strokePaint.setColor(Color.WHITE);
+        strokePaint.setAlpha(255);
     }
 
     private void drawMarker(Canvas c, float x, float y, float r, int color, String label, float alpha) {
@@ -753,21 +853,34 @@ public class OverlayView extends View {
                 }
                 Joy joyHit = null;
                 float joyHitD = Float.MAX_VALUE;
-                for (Joy j : new Joy[]{joyL, joyR}) {
-                    if (j.placed) {
-                        float d = dist(x, y, j.cx, j.cy);
-                        if (d <= Math.max(j.r * 0.55f, dp(36)) && d < joyHitD) { joyHitD = d; joyHit = j; }
-                    } else {
-                        float[] p = joyPos(j);
-                        float d = dist(x, y, p[0], p[1]);
-                        if (d <= dp(40) && d < joyHitD) { joyHitD = d; joyHit = j; }
-                    }
+                if (joyL.placed) {
+                    float d = dist(x, y, joyL.cx, joyL.cy);
+                    if (d <= Math.max(joyL.r * 0.55f, dp(36)) && d < joyHitD) { joyHitD = d; joyHit = joyL; }
+                } else {
+                    float[] p = joyPos(joyL);
+                    float d = dist(x, y, p[0], p[1]);
+                    if (d <= dp(40) && d < joyHitD) { joyHitD = d; joyHit = joyL; }
                 }
                 if (joyHit != null) {
                     dragJoy = joyHit;
                     float[] p = joyPos(joyHit);
                     dragOffX = p[0] - x;
                     dragOffY = p[1] - y;
+                    return true;
+                }
+                ensureLookBox();
+                int lc = lookCornerHit(x, y);
+                if (lc >= 0) {
+                    dragLook = 2 + lc;
+                    lookDefault = false;
+                    invalidate();
+                    return true;
+                }
+                if (x >= lookX1 && x <= lookX2 && y >= lookY1 && y <= lookY2) {
+                    dragLook = 1;
+                    lookDefault = false;
+                    lookDragOffX = x - lookX1;
+                    lookDragOffY = y - lookY1;
                     return true;
                 }
                 return false;
@@ -787,6 +900,24 @@ public class OverlayView extends View {
                     Marker m = markers.get(dragMarker);
                     m.x = clamp(x + dragOffX, m.size, canonW - m.size);
                     m.y = clamp(y + dragOffY, m.size, canonH - m.size);
+                    invalidate();
+                    return true;
+                }
+                if (dragLook != 0) {
+                    ensureLookBox();
+                    if (dragLook == 1) {
+                        float w = lookX2 - lookX1, h = lookY2 - lookY1;
+                        float nx = clamp(x - lookDragOffX, 0, Math.max(0, canonW - w));
+                        float ny = clamp(y - lookDragOffY, 0, Math.max(0, canonH - h));
+                        lookX1 = nx; lookX2 = nx + w;
+                        lookY1 = ny; lookY2 = ny + h;
+                    } else {
+                        int k = dragLook - 2;
+                        if (k == 0 || k == 3) lookX1 = clamp(x, 0, lookX2 - LOOK_MIN);
+                        else lookX2 = clamp(x, lookX1 + LOOK_MIN, canonW - 1);
+                        if (k == 0 || k == 1) lookY1 = clamp(y, 0, lookY2 - LOOK_MIN);
+                        else lookY2 = clamp(y, lookY1 + LOOK_MIN, canonH - 1);
+                    }
                     invalidate();
                     return true;
                 }
@@ -844,6 +975,11 @@ public class OverlayView extends View {
                 }
                 if (dragMarker >= 0) {
                     dragMarker = -1;
+                    invalidate();
+                    return true;
+                }
+                if (dragLook != 0) {
+                    dragLook = 0;
                     invalidate();
                     return true;
                 }
@@ -916,8 +1052,10 @@ public class OverlayView extends View {
         }
         if (joyL.placed)
             text = setConfigLine(text, "stick_l", joyL.cx + "," + joyL.cy + "," + joyL.r);
-        if (joyR.placed)
-            text = setConfigLine(text, "stick_r", joyR.cx + "," + joyR.cy + "," + joyR.r);
+        ensureLookBox();
+        lookDefault = false;
+        text = setConfigLine(text, "look_box", Math.round(lookX1) + "," + Math.round(lookY1)
+                + "," + Math.round(lookX2) + "," + Math.round(lookY2));
         prefs.edit().putFloat("bar_x", barX).putFloat("bar_y", barY).apply();
         return text;
     }

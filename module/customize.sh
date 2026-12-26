@@ -20,6 +20,7 @@ deadzone=15
 look_sens_x=100
 look_sens_y=100
 look_curve=140
+# look_box=x1,y1,x2,y2 canonical camera drag box; drag the LOOK box in the overlay editor to set it (omit = default right-side area).
 tap_ms=70
 long_ms=650
 # On-screen virtual joystick widgets: centre x,y and drag radius in px (0,0,0 = off).

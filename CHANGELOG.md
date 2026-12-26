@@ -1,3 +1,9 @@
+# PadTouch v0.1.12
+- Replaced right joystick widget with a draggable/resizable LOOK drag box in the overlay editor: drag inside to move, drag a corner handle to resize (min 240 px canonical).
+- Saved as `look_box=x1,y1,x2,y2` in canonical coordinates; the daemon converts it with the current display rotation and confines all camera touch-down/recenter/movement inside the box.
+- Right joystick size slider removed from app; left joystick remains.
+- App 1.6.
+
 # PadTouch v0.1.11
 - Camera look: removed asymmetric DYNAMIC_BOOST horizontal turbo; isotropic response curve (`norm^1.40`, configurable 1.00-2.00).
 - Look sensitivity X / Y sliders in app (`look_sens_x`, `look_sens_y`, 25-300%, default 100/100).
