@@ -446,7 +446,10 @@ public class OverlayView extends View {
         }
         boolean showAll = editMode || testMode;
         drawJoyWidget(c, joyL, editMode ? 0 : lstickX, editMode ? 0 : lstickY, showAll);
-        drawJoyWidget(c, joyR, editMode ? 0 : rstickX, editMode ? 0 : rstickY, showAll);
+        // Right stick is a relative camera swipe now (not a virtual joystick), so the R
+        // widget is only shown while editing/testing to position the look anchor/radius.
+        if (editMode || testMode)
+            drawJoyWidget(c, joyR, editMode ? 0 : rstickX, editMode ? 0 : rstickY, showAll);
 
         for (int i = 0; i < markers.size(); i++) {
             Marker m = markers.get(i);

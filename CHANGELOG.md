@@ -1,3 +1,8 @@
+# PadTouch v0.1.6
+
+- Overlay app: right-stick "R" joystick circle is hidden during normal play; it is only shown in Edit Layout and Button Tester (the right stick is now a camera swipe zone, not a virtual joystick). Left movement joystick still shows.
+- App bumped to versionCode 4 / 1.3 so the module-driven app update is verifiable.
+
 # PadTouch v0.1.5
 
 - Right stick replaced with the android-open-mapper CameraMode.SWIPE model: one continuously moving look pointer, radial deadzone (config deadzone) / outer 0.95 deadzone, DYNAMIC_BOOST response curve (0.25x linear + 0.75x curved, horizontal flick turbo 2.5x), EMA smoothing, and continuous per-frame motion while deflected.
