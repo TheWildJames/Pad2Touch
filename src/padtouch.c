@@ -902,7 +902,12 @@ static void tick(long now, long *next_dt) {
         float dz = (float)cfg.deadzone_pct / 100.0f;
         if (dz < 0.02f) dz = 0.02f;   /* never 0: rest noise would drift the camera forever */
         if (dz > 0.5f) dz = 0.5f;
-        if (mag > dz) {
+        /* Hysteresis: activate at the configured deadzone, stay active down to
+         * 65% of it so slight-tilt jitter at the threshold doesn't pulse the touch. */
+        float dz_off = dz * 0.65f;
+        if (dz_off < 0.01f) dz_off = 0.01f;
+        float thresh = look_active ? dz_off : dz;
+        if (mag > thresh) {
             float ax = (float)cfg.stick_rx, ay = (float)cfg.stick_ry;
             float rad = (float)cfg.stick_rr;
             float screen_min = (float)(cfg.screen_x < cfg.screen_y ? cfg.screen_x : cfg.screen_y);
@@ -924,7 +929,7 @@ static void tick(long now, long *next_dt) {
             float outer = 0.95f;
             if (outer < dz + 0.05f) outer = dz + 0.05f;
             if (outer > 1.0f) outer = 1.0f;
-            float norm = (mag - dz) / (outer - dz);
+            float norm = (mag - dz_off) / (outer - dz_off);
             if (norm < 0.0f) norm = 0.0f;
             if (norm > 1.0f) norm = 1.0f;
             float dirx = rx / mag, diry = ry / mag;
@@ -974,10 +979,10 @@ static void tick(long now, long *next_dt) {
                 float bx = ax + px + rx * t, by = ay + py + ry * t;
                 slot_move(look_slot, (int)lroundf(bx), (int)lroundf(by));
                 float remx = rx * (1.0f - t), remy = ry * (1.0f - t);
-                int new_slot = (look_slot == SLOT_R) ? SLOT_LOOK_B : SLOT_R;
-                slot_press(new_slot, (int)ax, (int)ay);
+                /* Single-pointer re-anchor: never hold two look fingers at once
+                 * (Fortnite debounces look on the two-finger transition). */
                 slot_release(look_slot);
-                look_slot = new_slot;
+                slot_press(look_slot, (int)ax, (int)ay);
                 look_x = ax + remx; look_y = ay + remy;
                 slot_move(look_slot, (int)lroundf(look_x), (int)lroundf(look_y));
             } else {

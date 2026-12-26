@@ -1,3 +1,8 @@
+# PadTouch v0.1.9
+
+- Camera swipe boundary handoff switched from two simultaneous look pointers to single-pointer re-anchor (release old, press at anchor, carry residual immediately) so games that debounce look on two-finger transitions (Fortnite) don't pause ~0.1 s at each handoff.
+- Camera swipe deadzone hysteresis: start at configured deadzone, release only below 65% of it, and normalize against the release deadzone so slight-tilt jitter around the threshold no longer pulses active/neutral.
+
 # PadTouch v0.1.8
 
 - Camera swipe: look pointers moved to slots 1 and 2 (slot 24 was outside normal low touch-pointer range on some input stacks), minimum look radius raised to 0.28 x min screen dimension (reference uses a full right-side zone; old 147 px handoff fired ~24x/s), and handoff now moves the old pointer to the boundary then carries the remaining delta onto the new pointer in the same tick instead of discarding it. Should remove hold-left stop/go stuttering.
