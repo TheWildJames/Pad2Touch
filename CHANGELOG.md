@@ -1,3 +1,8 @@
+# PadTouch v0.1.10
+
+- Right-stick camera swipe updated to the PetitPad RightStickCameraProcessor model: bounded right-side camera rect (reference 0.50-0.98 x 0.15-0.90 with 15% border margin) in logical display coordinates instead of a small radius circle around the R widget; starts/recenters from the rect centre with smart recenter lead opposite travel (28% box width / 22% box height, clamped 12% margins); 8 ms lift gap before the new touch down (single pointer, no overlap); dt clamped 1-32 ms, EMA smoothing, deadzone hysteresis retained.
+- Cuts recenter frequency substantially and gives the game a clean UP frame before the next DOWN.
+
 # PadTouch v0.1.9
 
 - Camera swipe boundary handoff switched from two simultaneous look pointers to single-pointer re-anchor (release old, press at anchor, carry residual immediately) so games that debounce look on two-finger transitions (Fortnite) don't pause ~0.1 s at each handoff.

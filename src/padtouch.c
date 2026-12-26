@@ -355,6 +355,7 @@ static int look_slot = SLOT_R;
 static float look_x, look_y;       /* canonical float finger position */
 static float look_sdx, look_sdy;   /* EMA-smoothed per-step delta */
 static long look_last;             /* last look step time (ms) */
+static long look_restart_at;       /* ms: wait after lift before new camera touch */
 static int status_dirty = 1;
 static int daemon_running = 1;
 static unsigned int btn_state = 0;   /* currently pressed mapped buttons (bit per B_*) */
@@ -367,8 +368,60 @@ static void dir_to_canon(float lx, float ly, float *cx, float *cy) {
         case 1: *cx = -ly; *cy = lx; break;
         case 2: *cx = -lx; *cy = -ly; break;
         case 3: *cx = ly; *cy = -lx; break;
-        default: *cx = lx; *cy = ly; break;
+        default: *cx = lx; *cy = ly;
     }
+}
+
+/* Canonical (portrait raw screen) <-> logical (current display rotation). */
+static void logical_to_canon(float lx, float ly, float *cx, float *cy) {
+    switch (disp_rot) {
+        case 1: *cx = (float)cfg.screen_x - ly; *cy = lx; break;
+        case 2: *cx = (float)cfg.screen_x - lx; *cy = (float)cfg.screen_y - ly; break;
+        case 3: *cx = ly; *cy = (float)cfg.screen_y - lx; break;
+        default: *cx = lx; *cy = ly;
+    }
+}
+/* Camera swipe safe box (reference CameraMode.SWIPE rect 0.50-0.98 x 0.15-0.90
+ * with 15% border margin), in logical display coordinates. */
+static void camera_rect_logical(float *x1, float *y1, float *x2, float *y2) {
+    int odd = disp_rot & 1;
+    float w = (float)(odd ? cfg.screen_y : cfg.screen_x);
+    float h = (float)(odd ? cfg.screen_x : cfg.screen_y);
+    *x1 = 0.572f * w; *x2 = 0.908f * w;
+    *y1 = 0.2625f * h; *y2 = 0.7875f * h;
+}
+static void camera_bounds_canon(float *x1, float *y1, float *x2, float *y2) {
+    float lx1, ly1, lx2, ly2;
+    camera_rect_logical(&lx1, &ly1, &lx2, &ly2);
+    float xs[4], ys[4];
+    logical_to_canon(lx1, ly1, &xs[0], &ys[0]);
+    logical_to_canon(lx2, ly1, &xs[1], &ys[1]);
+    logical_to_canon(lx1, ly2, &xs[2], &ys[2]);
+    logical_to_canon(lx2, ly2, &xs[3], &ys[3]);
+    *x1 = *x2 = xs[0]; *y1 = *y2 = ys[0];
+    for (int i = 1; i < 4; i++) {
+        if (xs[i] < *x1) *x1 = xs[i];
+        if (xs[i] > *x2) *x2 = xs[i];
+        if (ys[i] < *y1) *y1 = ys[i];
+        if (ys[i] > *y2) *y2 = ys[i];
+    }
+}
+/* PetitPad smart recenter lead: start opposite travel direction inside the box. */
+static void camera_start_point(float dirx, float diry, float *ocx, float *ocy) {
+    float lx1, ly1, lx2, ly2;
+    camera_rect_logical(&lx1, &ly1, &lx2, &ly2);
+    float boxW = lx2 - lx1, boxH = ly2 - ly1;
+    float mx = boxW * 0.12f, my = boxH * 0.12f;
+    /* Start from the centre of the camera rect (reference profile default). */
+    float olx = (lx1 + lx2) * 0.5f, oly = (ly1 + ly2) * 0.5f;
+    float sx = olx, sy = oly;
+    if (fabsf(dirx) > 0.25f) sx -= copysignf(boxW * 0.28f, dirx);
+    if (fabsf(diry) > 0.25f) sy -= copysignf(boxH * 0.22f, diry);
+    if (sx < lx1 + mx) sx = lx1 + mx;
+    if (sx > lx2 - mx) sx = lx2 - mx;
+    if (sy < ly1 + my) sy = ly1 + my;
+    if (sy > ly2 - my) sy = ly2 - my;
+    logical_to_canon(sx, sy, ocx, ocy);
 }
 
 static int clampx(int x) { return x < 0 ? 0 : (x >= cfg.screen_x ? cfg.screen_x - 1 : x); }
@@ -485,6 +538,7 @@ static void release_everything(void) {
     look_slot = SLOT_R;
     look_sdx = look_sdy = 0.0f;
     look_last = 0;
+    look_restart_at = 0;
 }
 
 static int uinput_create(void) {
@@ -885,11 +939,11 @@ static void tick(long now, long *next_dt) {
             if (*next_dt < 0 || wait < *next_dt) *next_dt = wait;
         }
     }
-    /* Right-stick camera swipe (android-open-mapper CameraMode.SWIPE model):
-     * one continuously moving finger per frame with radial deadzone, response
-     * curve and EMA smoothing; dual-pointer interlaced handoff before the
-     * boundary (new pointer down at anchor, then old pointer up at edge).
-     * Neutral stick lifts without any recenter drag. */
+    /* Right-stick camera swipe, modelled on PetitPad RightStickCameraProcessor /
+     * android-open-mapper CameraMode.SWIPE: bounded right-side camera rect,
+     * radial deadzone + hysteresis, response curve, dt clamp, EMA velocity,
+     * smart recenter lead opposite travel, 8 ms lift gap before re-press.
+     * Neutral stick lifts with no recenter drag. */
     if (pad.fd >= 0 && cfg.enabled && !tester_active && cfg.stick_rr > 0) {
         float rx = 0, ry = 0;
         if (pad.has_r) {
@@ -902,103 +956,88 @@ static void tick(long now, long *next_dt) {
         float dz = (float)cfg.deadzone_pct / 100.0f;
         if (dz < 0.02f) dz = 0.02f;   /* never 0: rest noise would drift the camera forever */
         if (dz > 0.5f) dz = 0.5f;
-        /* Hysteresis: activate at the configured deadzone, stay active down to
-         * 65% of it so slight-tilt jitter at the threshold doesn't pulse the touch. */
         float dz_off = dz * 0.65f;
         if (dz_off < 0.01f) dz_off = 0.01f;
         float thresh = look_active ? dz_off : dz;
         if (mag > thresh) {
-            float ax = (float)cfg.stick_rx, ay = (float)cfg.stick_ry;
-            float rad = (float)cfg.stick_rr;
-            float screen_min = (float)(cfg.screen_x < cfg.screen_y ? cfg.screen_x : cfg.screen_y);
-            float min_rad = screen_min * 0.28f;   /* reference-sized look zone, not tiny widget */
-            if (rad < min_rad) rad = min_rad;
-            if (!look_active) {
-                look_active = 1;
-                look_slot = SLOT_R;
-                look_x = ax; look_y = ay;
-                look_sdx = look_sdy = 0.0f;
-                slot_press(look_slot, (int)ax, (int)ay);
-                look_last = now;
-            }
-            long dt = now - look_last;
-            if (dt < 1) dt = 1;
-            if (dt > 32) dt = 32;
-            look_last = now;
-
-            float outer = 0.95f;
-            if (outer < dz + 0.05f) outer = dz + 0.05f;
-            if (outer > 1.0f) outer = 1.0f;
-            float norm = (mag - dz_off) / (outer - dz_off);
-            if (norm < 0.0f) norm = 0.0f;
-            if (norm > 1.0f) norm = 1.0f;
             float dirx = rx / mag, diry = ry / mag;
-
-            /* DYNAMIC_BOOST curve: gentle around centre, horizontal turbo flick */
-            const float threshold = 0.80f, flick_boost = 2.5f;
-            float curve_x, curve_y;
-            if (norm <= threshold) {
-                float scale = norm / threshold;
-                float base = (0.25f * scale + 0.75f * powf(scale, 2.2f)) * 0.85f;
-                curve_x = base; curve_y = base;
+            if (!look_active && look_restart_at > now) {
+                long wait = look_restart_at - now;
+                if (*next_dt < 0 || wait < *next_dt) *next_dt = wait > 1 ? wait : 1;
             } else {
-                float turbo = (norm - threshold) / (1.0f - threshold);
-                curve_x = 0.85f + turbo * (flick_boost - 0.85f);
-                curve_y = 0.85f + turbo * 0.15f;
-            }
-            float speed = cfg.pointer_speed > 0 ? (float)cfg.pointer_speed : 1400.0f;
-            float cx, cy;
-            dir_to_canon(dirx * curve_x, diry * curve_y, &cx, &cy);
-            float target_dx = cx * speed * (float)dt / 1000.0f;
-            float target_dy = cy * speed * (float)dt / 1000.0f;
-
-            /* EMA smoothing (1 - 0.2) */
-            look_sdx = 0.8f * target_dx + 0.2f * look_sdx;
-            look_sdy = 0.8f * target_dy + 0.2f * look_sdy;
-            float nx = look_x + look_sdx, ny = look_y + look_sdy;
-            float handoff_r = rad * 0.85f;
-            if (handoff_r < 1.0f) handoff_r = 1.0f;
-            float px = look_x - ax, py = look_y - ay;
-            float ex = nx - ax, ey = ny - ay;
-            if (ex * ex + ey * ey >= handoff_r * handoff_r) {
-                /* Move old pointer to the boundary first so this frame's delta isn't
-                 * lost, then hand off; carry the remainder onto the new pointer
-                 * immediately (same tick). */
-                float rx = look_sdx, ry = look_sdy;
-                float a = rx * rx + ry * ry;
-                float t = 0.0f;
-                if (a > 0.0001f) {
-                    float b = 2.0f * (px * rx + py * ry);
-                    float cc = px * px + py * py - handoff_r * handoff_r;
-                    float disc = b * b - 4.0f * a * cc;
-                    if (disc < 0.0f) disc = 0.0f;
-                    t = (-b + sqrtf(disc)) / (2.0f * a);
-                    if (t < 0.0f) t = 0.0f;
-                    if (t > 1.0f) t = 1.0f;
+                int just_started = 0;
+                if (!look_active) {
+                    /* Lift gap elapsed: start fresh at smart-lead point. */
+                    look_active = 1;
+                    look_slot = SLOT_R;
+                    look_restart_at = 0;
+                    float sx, sy;
+                    camera_start_point(dirx, diry, &sx, &sy);
+                    look_x = sx; look_y = sy;
+                    look_sdx = look_sdy = 0.0f;
+                    slot_press(look_slot, (int)lroundf(sx), (int)lroundf(sy));
+                    look_last = now;
+                    just_started = 1;
                 }
-                float bx = ax + px + rx * t, by = ay + py + ry * t;
-                slot_move(look_slot, (int)lroundf(bx), (int)lroundf(by));
-                float remx = rx * (1.0f - t), remy = ry * (1.0f - t);
-                /* Single-pointer re-anchor: never hold two look fingers at once
-                 * (Fortnite debounces look on the two-finger transition). */
-                slot_release(look_slot);
-                slot_press(look_slot, (int)ax, (int)ay);
-                look_x = ax + remx; look_y = ay + remy;
-                slot_move(look_slot, (int)lroundf(look_x), (int)lroundf(look_y));
-            } else {
-                look_x = nx; look_y = ny;
-                slot_move(look_slot, (int)lroundf(look_x), (int)lroundf(look_y));
+                if (!just_started) {
+                    long dt = now - look_last;
+                    if (dt < 1) dt = 1;
+                    if (dt > 32) dt = 32;
+                    look_last = now;
+
+                    float outer = 0.95f;
+                    if (outer < dz + 0.05f) outer = dz + 0.05f;
+                    if (outer > 1.0f) outer = 1.0f;
+                    float norm = (mag - dz_off) / (outer - dz_off);
+                    if (norm < 0.0f) norm = 0.0f;
+                    if (norm > 1.0f) norm = 1.0f;
+
+                    /* DYNAMIC_BOOST curve: gentle around centre, horizontal turbo flick */
+                    const float threshold = 0.80f, flick_boost = 2.5f;
+                    float curve_x, curve_y;
+                    if (norm <= threshold) {
+                        float scale = norm / threshold;
+                        float base = (0.25f * scale + 0.75f * powf(scale, 2.2f)) * 0.85f;
+                        curve_x = base; curve_y = base;
+                    } else {
+                        float turbo = (norm - threshold) / (1.0f - threshold);
+                        curve_x = 0.85f + turbo * (flick_boost - 0.85f);
+                        curve_y = 0.85f + turbo * 0.15f;
+                    }
+                    float speed = cfg.pointer_speed > 0 ? (float)cfg.pointer_speed : 1400.0f;
+                    float cx, cy;
+                    dir_to_canon(dirx * curve_x, diry * curve_y, &cx, &cy);
+                    float target_dx = cx * speed * (float)dt / 1000.0f;
+                    float target_dy = cy * speed * (float)dt / 1000.0f;
+                    look_sdx = 0.8f * target_dx + 0.2f * look_sdx;
+                    look_sdy = 0.8f * target_dy + 0.2f * look_sdy;
+                    float nx = look_x + look_sdx, ny = look_y + look_sdy;
+                    float bx1, by1, bx2, by2;
+                    camera_bounds_canon(&bx1, &by1, &bx2, &by2);
+                    if (nx < bx1 || nx > bx2 || ny < by1 || ny > by2) {
+                        /* Recenter: lift now, wait 8 ms so the game processes UP
+                         * before the next smart-lead DOWN; no reverse/jump delta. */
+                        slot_release(look_slot);
+                        look_active = 0;
+                        look_restart_at = now + 8;
+                    } else {
+                        look_x = nx; look_y = ny;
+                        slot_move(look_slot, (int)lroundf(look_x), (int)lroundf(look_y));
+                    }
+                }
             }
             *next_dt = 8;
-        } else if (look_active) {
-            slot_release(look_slot);
+        } else if (look_active || look_restart_at) {
+            if (look_active) slot_release(look_slot);
             look_active = 0;
+            look_restart_at = 0;
             look_sdx = look_sdy = 0.0f;
             look_last = 0;
         }
-    } else if (look_active) {
-        slot_release(look_slot);
+    } else if (look_active || look_restart_at) {
+        if (look_active) slot_release(look_slot);
         look_active = 0;
+        look_restart_at = 0;
         look_sdx = look_sdy = 0.0f;
         look_last = 0;
     }
