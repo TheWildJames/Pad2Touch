@@ -14,6 +14,7 @@
 #include <fcntl.h>
 #include <linux/input.h>
 #include <linux/uinput.h>
+#include <math.h>
 #include <poll.h>
 #include <sched.h>
 #include <signal.h>
@@ -347,6 +348,8 @@ static int cycle_idx[B_COUNT];        /* per-button ACT_CYCLE position */
 static long now_ms(void);
 static struct { int active, slot, bi, x1, y1, x2, y2, ms; long start; } swipe;
 static int ptr_x, ptr_y;
+static float look_x, look_y;   /* right-stick look drag: canonical float finger pos */
+static long look_last;         /* last look-step time (ms) */
 static int status_dirty = 1;
 static int daemon_running = 1;
 static unsigned int btn_state = 0;   /* currently pressed mapped buttons (bit per B_*) */
@@ -788,21 +791,6 @@ static void apply_joysticks(void) {
             slot_release(SLOT_L);
         }
     }
-    if (cfg.stick_rr > 0) {
-        float rx = 0, ry = 0;
-        if (pad.has_r) {
-            rx = rnorm_x(pad.rx, pad.rx_min, pad.rx_max);
-            ry = rnorm_y(pad.ry, pad.ry_min, pad.ry_max);
-        }
-        if (rx != 0 || ry != 0) {
-            float cx, cy; dir_to_canon(rx, ry, &cx, &cy);
-            if (!slot_down[SLOT_R]) slot_press(SLOT_R, cfg.stick_rx, cfg.stick_ry);
-            slot_move(SLOT_R, cfg.stick_rx + (int)(cx * cfg.stick_rr),
-                             cfg.stick_ry + (int)(cy * cfg.stick_rr));
-        } else if (slot_down[SLOT_R]) {
-            slot_release(SLOT_R);
-        }
-    }
 }
 
 static void handle_event(const struct input_event *ev) {
@@ -816,7 +804,6 @@ static void handle_event(const struct input_event *ev) {
         else if (ev->code == ABS_HAT0Y) pad.hy = ev->value;
     } else if (ev->type == EV_KEY) {
         int bi = find_btn(ev->code);
-        if (bi >= 0 && (cfg.disabled_mask & (1u << bi))) bi = -1;
         if (bi >= 0) {
             if (ev->value) btn_state |= (1u << bi);
             else btn_state &= ~(1u << bi);
@@ -883,6 +870,67 @@ static void tick(long now, long *next_dt) {
             if (*next_dt < 0 || wait < *next_dt) *next_dt = wait;
         }
     }
+    /* Right-stick look drag (touch-look games like Fortnite): relative drag
+     * with continuous motion while deflected. On reaching the widget radius,
+     * lift and re-anchor at the centre carrying the remaining delta. Returning
+     * the stick to centre lifts at the last point and never drags back. */
+    if (pad.fd >= 0 && cfg.enabled && !tester_active && cfg.stick_rr > 0) {
+        float rx = 0, ry = 0;
+        if (pad.has_r) {
+            rx = rnorm_x(pad.rx, pad.rx_min, pad.rx_max);
+            ry = rnorm_y(pad.ry, pad.ry_min, pad.ry_max);
+        }
+        if (rx != 0 || ry != 0) {
+            float mag = sqrtf(rx * rx + ry * ry);
+            if (mag > 1.0f) { rx /= mag; ry /= mag; }
+            float cx, cy;
+            dir_to_canon(rx, ry, &cx, &cy);
+            float ax = (float)cfg.stick_rx, ay = (float)cfg.stick_ry;
+            float rad = (float)cfg.stick_rr;
+            if (!slot_down[SLOT_R]) {
+                look_x = ax; look_y = ay;
+                slot_press(SLOT_R, (int)look_x, (int)look_y);
+                look_last = now;
+                *next_dt = 8;
+            }
+            long dt = now - look_last;
+            if (dt < 1) dt = 1;
+            if (dt > 32) dt = 32;
+            look_last = now;
+            float speed = cfg.pointer_speed > 0 ? (float)cfg.pointer_speed : 1400.0f;
+            float mx = cx * speed * (float)dt / 1000.0f;
+            float my = cy * speed * (float)dt / 1000.0f;
+            float px = look_x - ax, py = look_y - ay;
+            float cur = sqrtf(px * px + py * py);
+            float step = sqrtf(mx * mx + my * my);
+            float room = rad - cur;
+            if (step > 0.0f && step > room) {
+                if (room > 0.5f) {
+                    float f = room / step;
+                    float ex = look_x + mx * f, ey = look_y + my * f;
+                    look_x = ex; look_y = ey;
+                    slot_move(SLOT_R, (int)lroundf(look_x), (int)lroundf(look_y));
+                    mx -= mx * f; my -= my * f;
+                }
+                slot_release(SLOT_R);
+                look_x = ax; look_y = ay;
+                slot_press(SLOT_R, (int)look_x, (int)look_y);
+                float left = sqrtf(mx * mx + my * my);
+                if (left > rad && left > 0.0f) { mx *= rad / left; my *= rad / left; }
+                look_x = ax + mx; look_y = ay + my;
+                if (mx != 0.0f || my != 0.0f)
+                    slot_move(SLOT_R, (int)lroundf(look_x), (int)lroundf(look_y));
+            } else {
+                look_x += mx; look_y += my;
+                slot_move(SLOT_R, (int)lroundf(look_x), (int)lroundf(look_y));
+            }
+            *next_dt = 8;
+        } else if (slot_down[SLOT_R]) {
+            slot_release(SLOT_R); // lift at last point; no reverse drag on return
+            look_last = 0;
+        }
+    }
+
     /* pointer-mode motion: only sticks that are NOT mapped to a joystick widget */
     if (pad.fd >= 0 && cfg.enabled && !tester_active) {
         float px = 0, py = 0;

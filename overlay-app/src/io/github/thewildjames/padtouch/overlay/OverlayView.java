@@ -61,6 +61,7 @@ public class OverlayView extends View {
     private static final String[] BAR_LABEL = {"\u2714", "\uD83D\uDC41", "+", "\u2212", "\u270E"};
     private static final int[] BAR_COLOR = {0xFF2FB98A, 0xFF607D8B, 0xFF3D8BFD, 0xFFD9534F, 0xFFF5A623};
     private static final float SUB_W = 52, SUB_H = 52, SUB_GAP = 6;
+    private static final float KEY_W = 56;   // chosen-key chip beside the edit button
     private static final String[] SUB_LABEL = {"\u2212", "+", "\u2714"};
     private static final int[] SUB_COLOR = {0xFFD9534F, 0xFF3D8BFD, 0xFF2FB98A};
 
@@ -269,14 +270,7 @@ public class OverlayView extends View {
         canonH = parseInt(raw.get("screen_y"), canonH);
         if (canonW < 200) canonW = 1080;
         if (canonH < 200) canonH = 2400;
-        disabled.clear();
-        String dis = raw.get("disabled");
-        if (dis != null) {
-            for (String k : dis.split(",")) {
-                k = k.trim();
-                if (!k.isEmpty()) disabled.add(k);
-            }
-        }
+        disabled.clear(); // legacy hide/disable feature removed; never mask buttons
         parseJoy(joyL, raw.get("stick_l"));
         parseJoy(joyR, raw.get("stick_r"));
         if (rebuild) rebuildMarkers();
@@ -384,11 +378,13 @@ public class OverlayView extends View {
 
     // ---- toolbar ----------------------------------------------------------
 
-    private float barTotalW() {
+    private float barButtonsW() {
         float w = 0;
         for (int i = 0; i < BAR_W.length; i++) w += dp(BAR_W[i]) + (i > 0 ? dp(BAR_GAP) : 0);
         return w;
     }
+
+    private float barTotalW() { return barButtonsW() + dp(BAR_GAP) + dp(KEY_W); }
 
     private void loadBarPosOnce() {
         if (barX >= 0) return;
@@ -399,6 +395,7 @@ public class OverlayView extends View {
             barX = canonW - barTotalW() - dp(10);
             barY = dp(110);
         }
+        barX = clamp(barX, 0, Math.max(0, canonW - barTotalW()));
     }
 
     private float[] barRect(int idx) {
@@ -412,7 +409,7 @@ public class OverlayView extends View {
 
     private float[] subRect(int idx) {
         loadBarPosOnce();
-        float x0 = barX + (barTotalW() - subPanelW()) / 2f;
+        float x0 = barX + (barButtonsW() - subPanelW()) / 2f;
         float y0 = barY + dp(BAR_H) + dp(12);
         float x = x0;
         for (int i = 0; i < idx; i++) x += dp(SUB_W) + dp(SUB_GAP);
@@ -453,7 +450,6 @@ public class OverlayView extends View {
 
         for (int i = 0; i < markers.size(); i++) {
             Marker m = markers.get(i);
-            if (disabled.contains(m.key)) continue;
             float alpha = editMode && i == editMarker ? 0.95f : (editMode ? 0.65f : (testMode ? 0.5f : 0.3f));
             float[] q = vp(m.x, m.y);
             boolean pressed = m.bit >= 0 && (btnMask & (1 << m.bit)) != 0 && !editMode;
@@ -538,28 +534,38 @@ public class OverlayView extends View {
         for (int i = 0; i < BAR_W.length; i++) {
             drawIconButton(c, barRect(i), BAR_COLOR[i], BAR_LABEL[i], barBtn == i && barDown);
         }
+        if (editMarker < 0 || editMarker >= markers.size()) return;
+        Marker m = markers.get(editMarker);
+        float[] r = barRect(BAR_W.length - 1);
+        float x1 = r[2] + dp(BAR_GAP);
+        float[] lc = fwd((x1 + x1 + dp(KEY_W)) / 2f, (r[1] + r[3]) / 2f);
+        float cx = lc[0] - offX, cy = lc[1] - offY;
+        boolean vert = rot % 2 == 1;
+        float lw = vert ? (r[3] - r[1]) : dp(KEY_W);
+        float lh = vert ? dp(KEY_W) : (r[3] - r[1]);
+        float x0 = cx - lw / 2f, y0 = cy - lh / 2f;
+        fillPaint.setColor(0xEE11161D);
+        fillPaint.setAlpha(240);
+        c.drawRoundRect(x0, y0, x0 + lw, y0 + lh, dp(12), dp(12), fillPaint);
+        strokePaint.setColor(BAR_COLOR[4]);
+        strokePaint.setAlpha(255);
+        c.drawRoundRect(x0, y0, x0 + lw, y0 + lh, dp(12), dp(12), strokePaint);
+        strokePaint.setColor(0xFFFFFFFF);
+        textPaint.setAlpha(255);
+        textPaint.setTextSize(dp(15));
+        Paint.FontMetrics fm = textPaint.getFontMetrics();
+        c.drawText(m.label, cx, cy - (fm.ascent + fm.descent) / 2f, textPaint);
+        textPaint.setTextSize(dp(12));
     }
 
     private void drawSubPanel(Canvas c) {
         if (editMarker < 0 || editMarker >= markers.size()) return;
         Marker m = markers.get(editMarker);
-        float[] r0 = subRect(0), r2 = subRect(2);
-        float midCx = (r0[0] + r2[2]) / 2f;
-        String txt = m.label + "  ·  " + Math.round(m.size) + " px";
-        float[] lp = fwd(midCx, r0[1] - dp(14));
-        float lx = lp[0] - offX, ly = lp[1] - offY;
-        textPaint.setTextSize(dp(14));
-        fillPaint.setColor(0xDD000000);
-        float tw = textPaint.measureText(txt);
-        c.drawRoundRect(lx - tw / 2 - dp(10), ly - dp(22), lx + tw / 2 + dp(10), ly + dp(8), dp(10), dp(10), fillPaint);
-        textPaint.setAlpha(255);
-        Paint.FontMetrics fm = textPaint.getFontMetrics();
-        c.drawText(txt, lx, ly - (fm.ascent + fm.descent) / 2f, textPaint);
-        textPaint.setTextSize(dp(12));
         for (int i = 0; i < 3; i++) {
             drawIconButton(c, subRect(i), SUB_COLOR[i], SUB_LABEL[i], subBtn == i && subDown);
         }
         float[] q = vp(m.x, m.y);
+        strokePaint.setColor(0xFFFFFFFF);
         strokePaint.setAlpha(255);
         strokePaint.setStrokeWidth(dp(3));
         c.drawCircle(q[0], q[1], m.size + dp(8), strokePaint);
@@ -854,7 +860,6 @@ public class OverlayView extends View {
         float bestD = Float.MAX_VALUE;
         for (int i = 0; i < markers.size(); i++) {
             Marker m = markers.get(i);
-            if (disabled.contains(m.key)) continue;
             float d = dist(x, y, m.x, m.y);
             if (d <= m.size + dp(8) && d < bestD) { bestD = d; best = i; }
         }
@@ -896,6 +901,7 @@ public class OverlayView extends View {
             ms.append(m.key).append(':').append(Math.round(m.x)).append(':')
                     .append(Math.round(m.y)).append(':').append(Math.round(m.size));
         }
+        text = setConfigLine(text, "disabled", ""); // legacy field; hide/disable UI removed
         text = setConfigLine(text, "markers", ms.toString());
         // coordinate bind_ lines are now represented by markers=; clear them so a
         // removed marker never falls back to a stale position

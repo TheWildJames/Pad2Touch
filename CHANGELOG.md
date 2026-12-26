@@ -1,3 +1,10 @@
+# PadTouch v0.1.3
+
+- Right stick now performs a relative touch-look drag for FPS games (Fortnite): continuous motion while deflected, lift/re-anchor at the boundary radius carrying leftover motion, and lift without dragging back when the stick returns to center.
+- Legacy `disabled=` mask is ignored and cleared on save, fixing Select/L1/R1/Start markers being hidden/ignored.
+- Per-button size panel no longer shows the px readout; the chosen key now appears in a chip beside the edit button.
+- `padtest` supports `rstick` (ABS_RX/ABS_RY) for look-drag testing.
+
 # PadTouch v0.1.2
 
 - Module now installs/updates the PadTouch Overlay app during module install (`pm install -r`).

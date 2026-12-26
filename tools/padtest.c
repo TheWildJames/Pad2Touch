@@ -4,6 +4,7 @@
  * Usage: padtest <cmd> [<cmd>...]
  *   key <CODE|name> <ms>    press, hold ms, release
  *   stick <x> <y> <ms>      set left stick (-32768..32767), hold ms, leave set
+ *   rstick <x> <y> <ms>     set right stick (ABS_RX/ABS_RY), hold ms, leave set
  *   hat <x> <y> <ms>        set dpad hat (-1/0/1), hold ms, leave set
  *   wait <ms>
  *   stay <ms>               keep device alive (no input)
@@ -67,6 +68,8 @@ int main(int argc, char **argv) {
     ioctl(fd, UI_SET_KEYBIT, BTN_DPAD_RIGHT);
     ioctl(fd, UI_SET_ABSBIT, ABS_X);
     ioctl(fd, UI_SET_ABSBIT, ABS_Y);
+    ioctl(fd, UI_SET_ABSBIT, ABS_RX);
+    ioctl(fd, UI_SET_ABSBIT, ABS_RY);
     ioctl(fd, UI_SET_ABSBIT, ABS_HAT0X);
     ioctl(fd, UI_SET_ABSBIT, ABS_HAT0Y);
 
@@ -74,6 +77,8 @@ int main(int argc, char **argv) {
     memset(&a, 0, sizeof(a));
     a.code = ABS_X; a.absinfo.minimum = -32768; a.absinfo.maximum = 32767; ioctl(fd, UI_ABS_SETUP, &a);
     a.code = ABS_Y; ioctl(fd, UI_ABS_SETUP, &a);
+    a.code = ABS_RX; ioctl(fd, UI_ABS_SETUP, &a);
+    a.code = ABS_RY; ioctl(fd, UI_ABS_SETUP, &a);
     a.code = ABS_HAT0X; a.absinfo.minimum = -1; a.absinfo.maximum = 1; ioctl(fd, UI_ABS_SETUP, &a);
     a.code = ABS_HAT0Y; ioctl(fd, UI_ABS_SETUP, &a);
 
@@ -100,6 +105,11 @@ int main(int argc, char **argv) {
         } else if (!strcmp(argv[i], "stick") && i + 3 < argc) {
             emit(EV_ABS, ABS_X, atoi(argv[i + 1]));
             emit(EV_ABS, ABS_Y, atoi(argv[i + 2]));
+            usleep(atoi(argv[i + 3]) * 1000);
+            i += 3;
+        } else if (!strcmp(argv[i], "rstick") && i + 3 < argc) {
+            emit(EV_ABS, ABS_RX, atoi(argv[i + 1]));
+            emit(EV_ABS, ABS_RY, atoi(argv[i + 2]));
             usleep(atoi(argv[i + 3]) * 1000);
             i += 3;
         } else if (!strcmp(argv[i], "hat") && i + 3 < argc) {

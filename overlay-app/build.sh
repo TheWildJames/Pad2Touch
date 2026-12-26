@@ -21,7 +21,7 @@ cd "$APP_DIR"
   -I "$JAR" \
   --java "$OUT/gen" \
   --min-sdk-version 29 --target-sdk-version 33 \
-  --version-code 2 --version-name 1.1
+  --version-code 3 --version-name 1.2
 
 find src "$OUT/gen" -name '*.java' > "$OUT/sources.txt"
 javac -source 11 -target 11 -Xlint:-options -classpath "$JAR" \
