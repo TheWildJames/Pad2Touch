@@ -1,0 +1,5 @@
+overlay-app/build/
+tools/uitouch-probe
+module/padtouch-overlay.apk
+*.zip
+__pycache__/
