@@ -330,9 +330,9 @@ static void config_load(void) {
  * centre and drags away by the stick deflection * radius. */
 #define SLOT_L 0
 #define SLOT_R 1        /* right-stick look pointer A */
-#define SLOT_DYN_BASE 2
-#define DYN_SLOTS 22    /* 2..23 dynamic pool */
-#define SLOT_LOOK_B 24  /* right-stick look pointer B (dual-pointer handoff) */
+#define SLOT_LOOK_B 2   /* right-stick look pointer B (low slot: some inputs cap slots) */
+#define SLOT_DYN_BASE 3
+#define DYN_SLOTS 22    /* 3..24 dynamic pool */
 #define SLOT_PTR 25
 #define NSLOT 26
 
@@ -905,6 +905,9 @@ static void tick(long now, long *next_dt) {
         if (mag > dz) {
             float ax = (float)cfg.stick_rx, ay = (float)cfg.stick_ry;
             float rad = (float)cfg.stick_rr;
+            float screen_min = (float)(cfg.screen_x < cfg.screen_y ? cfg.screen_x : cfg.screen_y);
+            float min_rad = screen_min * 0.28f;   /* reference-sized look zone, not tiny widget */
+            if (rad < min_rad) rad = min_rad;
             if (!look_active) {
                 look_active = 1;
                 look_slot = SLOT_R;
@@ -948,16 +951,35 @@ static void tick(long now, long *next_dt) {
             look_sdx = 0.8f * target_dx + 0.2f * look_sdx;
             look_sdy = 0.8f * target_dy + 0.2f * look_sdy;
             float nx = look_x + look_sdx, ny = look_y + look_sdy;
-            float hx = nx - ax, hy = ny - ay;
             float handoff_r = rad * 0.85f;
             if (handoff_r < 1.0f) handoff_r = 1.0f;
-            if (hx * hx + hy * hy >= handoff_r * handoff_r) {
-                /* Interlaced handoff: DOWN new pointer at anchor FIRST, then UP old */
+            float px = look_x - ax, py = look_y - ay;
+            float ex = nx - ax, ey = ny - ay;
+            if (ex * ex + ey * ey >= handoff_r * handoff_r) {
+                /* Move old pointer to the boundary first so this frame's delta isn't
+                 * lost, then hand off; carry the remainder onto the new pointer
+                 * immediately (same tick). */
+                float rx = look_sdx, ry = look_sdy;
+                float a = rx * rx + ry * ry;
+                float t = 0.0f;
+                if (a > 0.0001f) {
+                    float b = 2.0f * (px * rx + py * ry);
+                    float cc = px * px + py * py - handoff_r * handoff_r;
+                    float disc = b * b - 4.0f * a * cc;
+                    if (disc < 0.0f) disc = 0.0f;
+                    t = (-b + sqrtf(disc)) / (2.0f * a);
+                    if (t < 0.0f) t = 0.0f;
+                    if (t > 1.0f) t = 1.0f;
+                }
+                float bx = ax + px + rx * t, by = ay + py + ry * t;
+                slot_move(look_slot, (int)lroundf(bx), (int)lroundf(by));
+                float remx = rx * (1.0f - t), remy = ry * (1.0f - t);
                 int new_slot = (look_slot == SLOT_R) ? SLOT_LOOK_B : SLOT_R;
                 slot_press(new_slot, (int)ax, (int)ay);
                 slot_release(look_slot);
                 look_slot = new_slot;
-                look_x = ax; look_y = ay;
+                look_x = ax + remx; look_y = ay + remy;
+                slot_move(look_slot, (int)lroundf(look_x), (int)lroundf(look_y));
             } else {
                 look_x = nx; look_y = ny;
                 slot_move(look_slot, (int)lroundf(look_x), (int)lroundf(look_y));

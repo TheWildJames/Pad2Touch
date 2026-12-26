@@ -1,3 +1,7 @@
+# PadTouch v0.1.8
+
+- Camera swipe: look pointers moved to slots 1 and 2 (slot 24 was outside normal low touch-pointer range on some input stacks), minimum look radius raised to 0.28 x min screen dimension (reference uses a full right-side zone; old 147 px handoff fired ~24x/s), and handoff now moves the old pointer to the boundary then carries the remaining delta onto the new pointer in the same tick instead of discarding it. Should remove hold-left stop/go stuttering.
+
 # PadTouch v0.1.7
 
 - Camera swipe deadzone floor raised to 2% (reference DeadzoneLimits.MIN) and slider range changed to 2-50%. At 0% deadzone, resting stick noise (8BitDo 0..255 axes resting near 127/128) kept the look pointer active forever, so the camera never stopped turning after release.
