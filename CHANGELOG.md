@@ -1,3 +1,13 @@
+# PadTouch v0.1.11
+- Camera look: removed asymmetric DYNAMIC_BOOST horizontal turbo; isotropic response curve (`norm^1.40`, configurable 1.00-2.00).
+- Look sensitivity X / Y sliders in app (`look_sens_x`, `look_sens_y`, 25-300%, default 100/100).
+- Deadzone hysteresis no longer rescales the response curve; hysteresis only decides release.
+- Conditional velocity smoothing: blends only while holding a similar bearing; direction changes / slowdowns use direct target.
+- 16x sub-pixel virtual touchscreen coordinates (smooth low-speed camera drags; no integer pixel staircase).
+- Camera movement bounds widened to the full right-side swipe rect with inner safe start rect and smart-lead recenter.
+- Recenter lifts and re-presses with immediate movement in the same tick (no gap).
+- App 1.5.
+
 # PadTouch v0.1.10
 
 - Right-stick camera swipe updated to the PetitPad RightStickCameraProcessor model: bounded right-side camera rect (reference 0.50-0.98 x 0.15-0.90 with 15% border margin) in logical display coordinates instead of a small radius circle around the R widget; starts/recenters from the rect centre with smart recenter lead opposite travel (28% box width / 22% box height, clamped 12% margins); 8 ms lift gap before the new touch down (single pointer, no overlap); dt clamped 1-32 ms, EMA smoothing, deadzone hysteresis retained.

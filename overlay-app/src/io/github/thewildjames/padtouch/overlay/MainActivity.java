@@ -73,8 +73,8 @@ public class MainActivity extends Activity {
     private Button testBtn;
     private static final String[] BTN_NAMES = {"A", "B", "X", "Y", "L1", "R1", "L2", "R2", "Select", "Start", "L3", "R3",
             "D-Up", "D-Down", "D-Left", "D-Right"};
-    private SeekBar sizeL, sizeR, deadBar;
-    private TextView sizeLVal, sizeRVal, deadVal;
+    private SeekBar sizeL, sizeR, deadBar, sensXBar, sensYBar, curveBar;
+    private TextView sizeLVal, sizeRVal, deadVal, sensXVal, sensYVal, curveVal;
     private CheckBox invX, invY;
 
     // ------------------------------------------------------------------ UI
@@ -205,6 +205,9 @@ public class MainActivity extends Activity {
         sizeLVal = addSeek(tuneCard, "Left joystick size", 40, 360, true, "stick_l");
         sizeRVal = addSeek(tuneCard, "Right joystick size", 40, 360, true, "stick_r");
         deadVal = addSeek(tuneCard, "Stick deadzone", 2, 50, false, "deadzone");
+        sensXVal = addTuneSeek(tuneCard, "Look sensitivity X", 25, 300, "look_sens_x", false);
+        sensYVal = addTuneSeek(tuneCard, "Look sensitivity Y", 25, 300, "look_sens_y", false);
+        curveVal = addTuneSeek(tuneCard, "Look response curve (1.00 = linear)", 100, 200, "look_curve", true);
         LinearLayout invRow = new LinearLayout(this);
         invRow.setOrientation(LinearLayout.HORIZONTAL);
         invRow.setPadding(0, dp(8), 0, 0);
@@ -345,6 +348,41 @@ public class MainActivity extends Activity {
                 public void onStopTrackingTouch(SeekBar bar) {}
             });
         }
+        return val;
+    }
+
+    private TextView addTuneSeek(LinearLayout card, String label, int min, int max, String cfgKey, boolean curveFmt) {
+        LinearLayout head = new LinearLayout(this);
+        head.setOrientation(LinearLayout.HORIZONTAL);
+        head.setPadding(0, dp(10), 0, 0);
+        TextView tv = new TextView(this);
+        tv.setText(label);
+        tv.setTextColor(C_MUTED);
+        tv.setTextSize(13);
+        head.addView(tv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        TextView val = new TextView(this);
+        val.setTextColor(C_TEXT);
+        val.setTextSize(13);
+        val.setGravity(Gravity.END);
+        head.addView(val);
+        card.addView(head);
+        SeekBar sb = new SeekBar(this);
+        sb.setMax(max - min);
+        sb.setPadding(0, dp(4), 0, dp(4));
+        card.addView(sb);
+        if (cfgKey.equals("look_sens_x")) { sensXBar = sb; sensXVal = val; }
+        else if (cfgKey.equals("look_sens_y")) { sensYBar = sb; sensYVal = val; }
+        else { curveBar = sb; curveVal = val; }
+        sb.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            public void onProgressChanged(SeekBar bar, int prog, boolean fromUser) {
+                int v = prog + min;
+                if (curveFmt) val.setText(String.format(java.util.Locale.US, "%.2f", v / 100f));
+                else val.setText(v + "%");
+                if (fromUser) pushKeyValue(cfgKey, String.valueOf(v));
+            }
+            public void onStartTrackingTouch(SeekBar bar) {}
+            public void onStopTrackingTouch(SeekBar bar) {}
+        });
         return val;
     }
 
@@ -785,7 +823,7 @@ public class MainActivity extends Activity {
     private void loadTuning() {
         new Thread(() -> {
             String txt = su("cat " + CFG + " 2>/dev/null");
-            int rl = 173, rr = 173, dz = 15, inv = 0;
+            int rl = 173, rr = 173, dz = 15, inv = 0, sx = 100, sy = 100, lc = 140;
             for (String line : txt.split("\n")) {
                 String[] kv = line.split("=", 2);
                 if (kv.length != 2) continue;
@@ -800,9 +838,16 @@ public class MainActivity extends Activity {
                     try { dz = Integer.parseInt(v); } catch (Exception ignored) {}
                 } else if (k.equals("stick_r_inv")) {
                     try { inv = Integer.parseInt(v); } catch (Exception ignored) {}
+                } else if (k.equals("look_sens_x")) {
+                    try { sx = Integer.parseInt(v); } catch (Exception ignored) {}
+                } else if (k.equals("look_sens_y")) {
+                    try { sy = Integer.parseInt(v); } catch (Exception ignored) {}
+                } else if (k.equals("look_curve")) {
+                    try { lc = Integer.parseInt(v); } catch (Exception ignored) {}
                 }
             }
             final int frl = rl, frr = rr, fdz = dz, finv = inv;
+            final int fsx = sx, fsy = sy, flc = lc;
             runOnUiThread(() -> {
                 loadingTune = true;
                 sizeL.setProgress(Math.max(0, Math.min(320, frl - 40)));
@@ -813,6 +858,15 @@ public class MainActivity extends Activity {
                 sizeLVal.setText(String.valueOf(frl));
                 sizeRVal.setText(String.valueOf(frr));
                 deadVal.setText(cdz + "%");
+                int csx = Math.max(25, Math.min(300, fsx));
+                int csy = Math.max(25, Math.min(300, fsy));
+                int clc = Math.max(100, Math.min(200, flc));
+                sensXBar.setProgress(csx - 25);
+                sensXVal.setText(csx + "%");
+                sensYBar.setProgress(csy - 25);
+                sensYVal.setText(csy + "%");
+                curveBar.setProgress(clc - 100);
+                curveVal.setText(String.format(java.util.Locale.US, "%.2f", clc / 100f));
                 invX.setChecked((finv & 1) != 0);
                 invY.setChecked((finv & 2) != 0);
                 loadingTune = false;
